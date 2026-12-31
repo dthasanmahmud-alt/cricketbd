@@ -1,0 +1,227 @@
+<!doctype html>
+<html lang="bn">
+<head>
+<meta charset="utf-8"><meta name="viewport" content="width=device-width,initial-scale=1,maximum-scale=1,user-scalable=no">
+<title>Stadium Cricket 3D — Rigged Match Engine</title>
+<style>
+*{box-sizing:border-box}html,body{margin:0;width:100%;height:100%;overflow:hidden;background:#07121b;font-family:system-ui,Arial;color:#fff}#renderCanvas{width:100%;height:100%;display:block;touch-action:none}#hud{position:absolute;inset:12px 12px auto;display:flex;justify-content:space-between;gap:8px;pointer-events:none} .panel{background:#07121bd9;border:1px solid #ffffff35;border-radius:12px;padding:9px 12px;backdrop-filter:blur(8px);font-weight:700;text-shadow:0 1px 2px #000}#score{font-size:18px}#status{font-size:12px;color:#c8e8ff;margin-top:3px}#controls{position:absolute;left:0;right:0;bottom:max(14px,env(safe-area-inset-bottom));display:flex;justify-content:space-between;align-items:end;padding:0 14px;gap:10px}.cluster{display:flex;gap:7px;flex-wrap:wrap;max-width:62%}button{border:1px solid #ffffff55;border-radius:14px;background:#102b40eF;color:white;font-weight:800;padding:13px 12px;min-width:66px;box-shadow:0 4px 12px #0007;touch-action:manipulation}button:active{background:#1676a8;transform:scale(.96)}#commentary{pointer-events:none}#review{border:2px solid #f5d36b;font-size:15px}#bowl{background:#c87920}#hint{position:absolute;top:80px;left:50%;transform:translateX(-50%);background:#07121bcc;padding:7px 12px;border-radius:20px;font-size:12px;white-space:nowrap;color:#e5f5ff}#quality{font-size:11px;color:#b7d6e8}
+</style>
+</head>
+<body>
+<canvas id="renderCanvas"></canvas>
+<div id="hud"><div class="panel"><div id="score">0 / 0 <span style="font-size:12px">(0.0 ov)</span></div><div id="status">১ম ইনিংস · ব্যাটিং</div></div><div class="panel" style="text-align:right">STADIUM CRICKET 3D<div id="quality">BABYLON WEBGL · LOCAL GLB SKINNED PLAYERS</div></div></div>
+<div id="hint">বল করার পর শট নির্বাচন করুন · Timing গুরুত্বপূর্ণ</div><div id="commentary" class="panel" style="position:absolute;left:12px;bottom:105px;max-width:min(72%,520px);font-size:12px">ধারাভাষ্য: ম্যাচ শুরু হতে প্রস্তুত।</div><div id="review" class="panel" style="display:none;position:absolute;left:50%;top:50%;transform:translate(-50%,-50%);z-index:5;text-align:center;min-width:240px"></div>
+<div id="controls"><div class="cluster"><button id="bowl">BOWL</button><button data-shot="DEFEND">DEFEND</button><button data-shot="COVER DRIVE">COVER</button><button data-shot="PULL">PULL</button><button data-shot="SWEEP">SWEEP</button><button data-shot="STRAIGHT DRIVE">STRAIGHT</button></div><div class="cluster"><button id="drs">DRS REVIEW</button><button id="career">CAREER</button><button id="reset">RESET</button></div></div>
+<script src="https://cdn.babylonjs.com/babylon.js"></script><script src="https://cdn.babylonjs.com/loaders/babylonjs.loaders.min.js"></script>
+<script>
+(() => {
+const canvas=document.getElementById('renderCanvas'); const engine=new BABYLON.Engine(canvas,true,{preserveDrawingBuffer:false,stencil:false,adaptToDeviceRatio:true});
+let scene,ball,bat,ballMoving=false,ballVel=null,score=0,wickets=0,balls=0,shotWindow=false,shotDone=false,fielders=[],batsmanRoot,bowlerRoot,keeperRoot,camTarget;
+let glbTemplate=null, glbActors={}, glbGroups={}, glbReady=false;
+const el=id=>document.getElementById(id); const V=(x,y,z)=>new BABYLON.Vector3(x,y,z);
+function mat(name,color,emissive){let m=new BABYLON.StandardMaterial(name,scene);m.diffuseColor=BABYLON.Color3.FromHexString(color);if(emissive)m.emissiveColor=BABYLON.Color3.FromHexString(emissive);return m}
+function box(name,pos,size,material){let m=BABYLON.MeshBuilder.CreateBox(name,{width:size[0],height:size[1],depth:size[2]},scene);m.position=pos;m.material=material;return m}
+function sphere(name,pos,diam,material){let m=BABYLON.MeshBuilder.CreateSphere(name,{diameter:diam,segments:16},scene);m.position=pos;m.material=material;return m}
+function player(name,pos,shirt,role){
+ let root=new BABYLON.TransformNode(name,scene);root.position=pos;
+ let skin=mat(name+'skin','#a96f50'),jersey=mat(name+'shirt',shirt),pants=mat(name+'pants','#182536'),shoe=mat(name+'shoe','#101820'),trim=mat(name+'trim','#d8e3e9'),helmetMat=mat(name+'helmet','#142d45');
+ const part=(n,parent,p,size,m)=>{let o=box(name+n,V(...p),size,m);o.parent=parent;return o;};
+ const pivot=(n,parent,p)=>{let o=new BABYLON.TransformNode(name+n,scene);o.parent=parent;o.position=V(...p);return o;};
+ let hips=pivot('_hips',root,[0,.86,0]);
+ part('_pelvis',hips,[0,0,0],[.43,.28,.28],pants);
+ let chest=pivot('_chest',hips,[0,.18,0]);
+ part('_torso',chest,[0,.25,0],[.52,.68,.30],jersey);
+ part('_collar',chest,[0,.58,0],[.23,.10,.31],trim);
+ let neck=part('_neck',chest,[0,.65,0],[.16,.18,.16],skin);
+ let headPivot=pivot('_headPivot',chest,[0,.78,0]);
+ let head=sphere(name+'_head',V(0,.05,0),.34,skin);head.parent=headPivot;
+ let hair=sphere(name+'_hair',V(0,.15,-.045),.345,helmetMat);hair.parent=headPivot;hair.scaling.y=.48;
+ if(role==='bat'||role==='keep'){let helmet=sphere(name+'_helmetShell',V(0,.10,0),.39,helmetMat);helmet.parent=headPivot;helmet.scaling.y=.72;}
+ let arms=[],legs=[];
+ for(let side of [-1,1]){
+  let sh=pivot('_shoulder'+side,chest,[side*.31,.48,0]);
+  part('_upperArm'+side,sh,[0,-.20,0],[.17,.46,.18],jersey);
+  let elbow=pivot('_elbow'+side,sh,[0,-.40,0]);
+  part('_forearm'+side,elbow,[0,-.16,.015],[.145,.37,.15],jersey);
+  let hand=sphere(name+'_hand'+side,V(0,-.37,.02),.16,skin);hand.parent=elbow;
+  arms.push({shoulder:sh,elbow});
+  let hip=pivot('_hip'+side,hips,[side*.14,-.06,0]);
+  part('_thigh'+side,hip,[0,-.22,0],[.21,.48,.23],pants);
+  let knee=pivot('_knee'+side,hip,[0,-.43,0]);
+  part('_shin'+side,knee,[0,-.20,0],[.17,.43,.19],pants);
+  part('_shoe'+side,knee,[0,-.43,.09],[.22,.14,.36],shoe);
+  legs.push({hip,knee});
+ }
+ root.metadata={rig:{hips,chest,headPivot,arms,legs},role};
+ return root;
+}
+function build(){scene=new BABYLON.Scene(engine);scene.clearColor=new BABYLON.Color4(.48,.68,.84,1);scene.fogMode=BABYLON.Scene.FOGMODE_EXP2;scene.fogDensity=.003;scene.fogColor=new BABYLON.Color3(.48,.68,.84);
+const camera=new BABYLON.ArcRotateCamera('broadcast',-Math.PI/2.2,1.12,34,V(0,1,0),scene);camera.lowerRadiusLimit=18;camera.upperRadiusLimit=42;camera.wheelPrecision=50;camera.attachControl(canvas,true);camera.inputs.attached.pointers.buttons=[0,1];
+let hemi=new BABYLON.HemisphericLight('sky',V(0,1,0),scene);hemi.intensity=.85;let sun=new BABYLON.DirectionalLight('sun',V(-.4,-1,.3),scene);sun.position=V(15,25,-10);sun.intensity=1.2;
+let grass=mat('grass','#287a3b'),darkGrass=mat('outer','#15542e'),pitchMat=mat('pitch','#b99a69'),white=mat('line','#f5f4e8'),red=mat('ball','#d5222c'),wood=mat('wood','#e4c18a'),crowdMats=['#e0a34c','#e5e8ef','#3f9bd0','#d65a55'].map((c,i)=>mat('crowd'+i,c));
+let ground=box('ground',V(0,-.35,0),[100,.5,100],darkGrass);let oval=BABYLON.MeshBuilder.CreateCylinder('playing field',{height:.12,diameter:58,tessellation:96},scene);oval.position.y=-.06;oval.scaling.z=.82;oval.material=grass;
+let pitch=box('pitch',V(0,.02,0),[3.2,.12,22],pitchMat);for(let z of [-9.3,9.3]){box('crease',V(0,.1,z),[4,.025,.12],white);for(let x of [-.22,0,.22]){let st=box('stump',V(x,.55,z+(z>0?-.35:.35)),[.07,.9,.07],wood);let bail=box('bail',V(0,1.02,z+(z>0?-.35:.35)),[.55,.06,.08],wood)}}
+// Stands and crowd blocks
+for(let side of [-1,1]){let stand=box('grandstand',V(side*31,5,0),[13,10,68],mat('stand'+side,'#263c52'));for(let r=0;r<9;r++){let step=box('tier',V(side*(24+r*.85),1.3+r*.85,0),[.35,.25,65],mat('tier'+side+r,'#536273'));}for(let i=0;i<260;i++){let z=-31+Math.random()*62,y=2+Math.random()*7,x=side*(24+Math.random()*8);let c=sphere('spectator',V(x,y,z),.28,crowdMats[i%4]);c.scaling.y=1.3;}}
+// floodlights
+for(let x of [-1,1])for(let z of [-1,1]){let pole=box('floodlight pole',V(x*38,13,z*29),[.45,26,.45],mat('metal','#647789'));let panel=box('floodlight',V(x*38,26,z*29),[5,.5,2.5],mat('lamp','#fff2c6','#fff1b0'));}
+// boundary rope
+let rope=BABYLON.MeshBuilder.CreateTorus('boundary',{diameter:48,thickness:.12,tessellation:96},scene);rope.scaling.z=.82;rope.position.y=.18;rope.material=white;
+batsmanRoot=player('batsman',V(0,0,8.1),'#1764a5','bat');bowlerRoot=player('bowler',V(0,0,-17),'#c73b36','bowl');keeperRoot=player('keeper',V(0,0,10.8),'#e0b52b','keep');
+// bat and helmet
+bat=box('bat',V(.42,1.0,8.1),[.18,.95,.12],wood);let helmet=sphere('helmet',V(0,1.86,8.1),.38,mat('helmet','#173a57'));helmet.scaling.y=.65;
+// 10 visible fielders in a spread + keeper = 11
+let positions=[[-12,0,-8],[12,0,-8],[-18,0,2],[18,0,2],[-10,0,13],[10,0,13],[-22,0,-15],[22,0,-15],[-5,0,-23],[5,0,-23]];positions.forEach((p,i)=>fielders.push(player('fielder'+i,V(...p),'#176b43','field')));
+ball=sphere('cricketBall',V(0,.7,-16),.24,red);ball.isVisible=true;camTarget=camera;
+scene.onBeforeRenderObservable.add(()=>update());return scene;}
+
+// Load a real glTF/GLB character: skinned mesh + 65-bone Mixamo-compatible skeleton.
+// CC BY 4.0 asset by vinish.dev. Procedural rig remains as a fallback if network loading fails.
+const PLAYER_GLB="https://models.vinish.dev/animations/mannequin-man.glb";
+async function loadSkinnedPlayers(){
+ try{
+  const container=await BABYLON.SceneLoader.LoadAssetContainerAsync("./assets/","mannequin-man.glb",scene);
+  const actors=[["batsman",batsmanRoot,V(0,0,8.1),Math.PI],
+                ["bowler",bowlerRoot,V(0,0,-17),0],
+                ["keeper",keeperRoot,V(0,0,10.8),Math.PI]];
+  fielders.forEach((f,i)=>actors.push(["fielder"+i,f,f.position.clone(),Math.atan2(-f.position.x,-f.position.z)]));
+  actors.forEach(([key,old,pos,rot])=>{
+   const inst=container.instantiateModelsToScene(n=>key+"_"+n,true);
+   const root=inst.rootNodes.find(n=>n.getClassName&&n.getClassName()==="TransformNode")||inst.rootNodes[0];
+   if(!root)throw new Error("No GLB root node for "+key);
+   root.name="skinned_"+key;root.position=pos.clone();root.rotation=V(0,rot,0);root.scaling=V(.92,.92,.92);
+   root.setEnabled(true);old.setEnabled(false);glbActors[key]=root;
+   inst.animationGroups.forEach(g=>{
+    g.stop();
+    Object.keys(glbGroups).forEach(()=>{});
+    if(!glbGroups[key])glbGroups[key]={};
+    glbGroups[key][g.name]=g;
+   });
+  });
+  glbReady=true;
+  playGLB("Idle","batsman");playGLB("Idle","bowler");playGLB("Crouch","keeper");
+  fielders.forEach((_,i)=>playGLB("Idle","fielder"+i));
+  say("আপলোড করা GLB skinned humanoid player লোড হয়েছে।");
+ }catch(err){console.error("Local GLB load failed",err);say("GLB লোড হয়নি—গেম ফোল্ডারের assets/mannequin-man.glb ফাইলটি আছে কি না দেখুন।");}
+}
+function playGLB(clip,actor,loop=true){
+ if(!glbReady||!glbGroups[actor])return;
+ const groups=glbGroups[actor];
+ const aliases={"Run":"Run","Walk":"Walk","Idle":"Idle","Crouch":"Crouch","Punch":"Punch"};
+ const wanted=aliases[clip]||clip;
+ Object.values(groups).forEach(g=>g.stop());
+ const group=groups[wanted];
+ if(group)group.start(loop,1.0);
+}
+function actorPosition(actor){return glbActors[actor]||null;}
+let gameTime=0, lastDecision=null, lastBall=null, careerRuns=0, careerWickets=0, careerMatches=0, activeFielder=-1, deliveryPhase="ready";
+let innings=1, target=null, legalBalls=0, strikerEnd=0, inningsRuns=[0,0], inningsWickets=[0,0], matchOver=false;
+try { const c=JSON.parse(localStorage.getItem("stadiumCareer")||"{}"); careerRuns=c.runs||0;careerWickets=c.wickets||0;careerMatches=c.matches||0; } catch(e){}
+function say(t){el('commentary').textContent='ধারাভাষ্য: '+t;}
+function animatePlayers(dt){
+ gameTime+=dt;
+ // Idle breathing and small stance motion.
+ const pose=(actor,phase)=>{let r=actor&&actor.metadata&&actor.metadata.rig;if(!r)return;let swing=Math.sin(phase);r.chest.rotation.x=Math.sin(phase*.5)*.035;r.headPivot.rotation.x=-Math.sin(phase*.5)*.025;r.arms[0].shoulder.rotation.x=.12+swing*.10;r.arms[1].shoulder.rotation.x=-.10-swing*.10;r.legs[0].hip.rotation.x=swing*.08;r.legs[1].hip.rotation.x=-swing*.08;};
+ if(batsmanRoot){batsmanRoot.position.y=Math.sin(gameTime*3)*.018;batsmanRoot.rotation.z=Math.sin(gameTime*2)*.018;pose(batsmanRoot,gameTime*2.8);
+ if(glbActors.batsman){glbActors.batsman.position.copyFrom(batsmanRoot.position);glbActors.batsman.rotation.y=Math.PI+batsmanRoot.rotation.y;}}
+ if(keeperRoot){keeperRoot.position.y=(ballMoving&&ball.position.z>-11)?-.08+Math.sin(gameTime*7)*.018:0;keeperRoot.rotation.x=ballMoving?-.12:0;pose(keeperRoot,gameTime*4);
+ if(glbActors.keeper){glbActors.keeper.position.copyFrom(keeperRoot.position);glbActors.keeper.rotation.y=Math.PI;}}
+ fielders.forEach((f,i)=>{if(f.metadata?.rig)pose(f,gameTime*3+i);});
+ if(bowlerRoot && deliveryPhase==="ready"){bowlerRoot.rotation.x=Math.sin(gameTime*2)*.015;pose(bowlerRoot,gameTime*2);}
+ // Procedural run-up, delivery arm action and follow-through.
+ if(deliveryPhase==="runup"){bowlerRoot.position.z+=dt*7.5;if(glbActors.bowler)glbActors.bowler.position.z=bowlerRoot.position.z;bowlerRoot.rotation.x=-.22; if(bowlerRoot.position.z>-12.5){deliveryPhase="release";}}
+ if(deliveryPhase==="release"){bowlerRoot.rotation.x=1.0;bowlerRoot.rotation.y=Math.sin(gameTime*18)*.25;let rr=bowlerRoot.metadata?.rig;if(rr){rr.arms[0].shoulder.rotation.x=-2.0;rr.arms[1].shoulder.rotation.x=.8;rr.chest.rotation.x=-.35;}deliveryPhase="follow";}
+ if(deliveryPhase==="follow"){bowlerRoot.position.z+=dt*2.2;if(glbActors.bowler)glbActors.bowler.position.z=bowlerRoot.position.z;bowlerRoot.rotation.x=.35; if(bowlerRoot.position.z>-10.8){deliveryPhase="ready";let rr=bowlerRoot.metadata?.rig;if(rr){rr.arms.forEach(a=>a.shoulder.rotation.x=0);rr.chest.rotation.x=0;}}}
+}
+function update(){
+ let dt=Math.min(engine.getDeltaTime()/1000,.04);animatePlayers(dt);
+ if(ballMoving&&ballVel){
+  // Gravity, air drag, Magnus-like lateral movement and spin.
+  let sideCurve=ballSpin*dt*0.16; ballVel.x+=sideCurve; ballVel.y-=9.81*dt;
+  ballVel.scaleInPlace(1-.012*dt); ball.position.addInPlace(ballVel.scale(dt));
+  ball.rotation.x+=ballVel.z*dt*2.5;ball.rotation.z+=ballSpin*dt;
+  if(ball.position.y<.13){ball.position.y=.13;ballVel.y=Math.abs(ballVel.y)*.48;ballVel.x*=.86;ballVel.z*=.90;ballSpin*=.82;}
+  if(ball.position.z>7.4&&ball.position.z<8.8&&!shotDone){shotWindow=true;}
+  // AI fielders select nearest reachable fielder and chase the live ball.
+  if(shotDone && ball.position.y>.18){
+   let best=1e9;activeFielder=-1;
+   fielders.forEach((f,i)=>{let d=BABYLON.Vector3.Distance(f.position,ball.position);if(d<best){best=d;activeFielder=i;}});
+   fielders.forEach((f,i)=>{let target=ball.position.clone();target.y=0;let delta=target.subtract(f.position);let dist=delta.length();if(dist>.8){delta.normalize();f.position.addInPlace(delta.scale(dt*(i===activeFielder?5.8:2.0)));f.rotation.y=Math.atan2(delta.x,delta.z);f.rotation.x=i===activeFielder?-.12:0;
+    if(glbActors["fielder"+i]){glbActors["fielder"+i].position.copyFrom(f.position);glbActors["fielder"+i].rotation.y=f.rotation.y;}}});
+   if(activeFielder>=0&&best<1.0&&ball.position.y<2.2){ballMoving=false;lastDecision={kind:"catch",out:true,confidence:.82};say("ফিল্ডার বলের কাছে! ক্যাচের আবেদন—আম্পায়ার সিদ্ধান্তের অপেক্ষা।");finishDelivery(true);return;}
+  }
+  if(ball.position.z>22||Math.abs(ball.position.x)>27||ball.position.z<-27){ballMoving=false;finishDelivery();}
+ }
+}
+let ballSpin=0;
+function renderScore(){
+ let ov=Math.floor(legalBalls/6)+'.'+legalBalls%6;
+ el('score').innerHTML=score+' / '+wickets+' <span style="font-size:12px">('+ov+' ov)</span>';
+ el('status').textContent=(innings===1?'১ম':'২য়')+' ইনিংস · '+(target?'লক্ষ্য '+target:'ব্যাটিং');
+}
+function endInnings(){
+ if(innings===1){target=score+1;inningsRuns[0]=score;inningsWickets[0]=wickets;innings=2;score=0;wickets=0;legalBalls=0;balls=0;el('hint').textContent='প্রথম ইনিংস শেষ। দ্বিতীয় ইনিংস শুরু করুন।';say('প্রথম ইনিংস শেষ। লক্ষ্য '+target+' রান।');}
+ else{matchOver=true;careerMatches++;careerRuns+=score;careerWickets+=wickets;try{localStorage.setItem('stadiumCareer',JSON.stringify({runs:careerRuns,wickets:careerWickets,matches:careerMatches}));}catch(e){}say(score>=target?'লক্ষ্য তাড়া করে জয়!':'ম্যাচ শেষ—প্রতিপক্ষ জয়ী।');el('hint').textContent=score>=target?'YOU WIN!':'MATCH OVER';}
+ renderScore();
+}
+function finishDelivery(caught=false){
+ ballMoving=false;shotWindow=false;balls++;
+ let legal=!caught || shotDone;
+ if(legal)legalBalls++;
+ if(caught){wickets++;lastDecision={kind:"catch",out:true,confidence:.82};say("ক্যাচ আউট! DRS দিয়ে সিদ্ধান্ত পরীক্ষা করতে পারেন।");}
+ else if(shotDone){
+  score+=lastShotRuns;
+  if(lastShotRuns===4||lastShotRuns===6)say(lastShotRuns+' রান! দুর্দান্ত বাউন্ডারি!');
+  else say(lastShotRuns?lastShotRuns+' রান সম্পন্ন।':'ডট বল।');
+  if(lastShotRuns%2===1)strikerEnd=1-strikerEnd;
+ }
+ if(legalBalls%6===0&&legalBalls>0){strikerEnd=1-strikerEnd;say('ওভার শেষ। ব্যাটসম্যান প্রান্ত বদলেছেন।');}
+ renderScore();lastBall={position:ball.position.clone(),out:!!caught,kind:caught?"catch":"delivery"};
+ if(wickets>=10||legalBalls>=120||(innings===2&&target!==null&&score>=target)){endInnings();return;}
+ el('hint').textContent='বল শেষ · পরের ডেলিভারির জন্য BOWL চাপুন';
+}
+function bowl(){
+ if(ballMoving)return;
+ shotDone=false;shotWindow=false;deliveryPhase="runup";if(glbReady)playGLB("Run","bowler");bowlerRoot.position=V(0,0,-17);
+ ball.position=V(0,.75,-16);ballSpin=(Math.random()-.5)*2.4;
+ let type=Math.random();let speed=type<.25?19:type<.55?16:13;
+ ballVel=V((Math.random()-.5)*.65,1.0,speed);ballMoving=true;
+ say(type<.25?"দ্রুতগতির বল! ব্যাটসম্যান প্রস্তুত।":type<.55?"মিডিয়াম পেস—লাইন ও লেংথ নিখুঁত।":"স্পিন ডেলিভারি—বল ঘুরছে!");
+ el('hint').textContent='বল আসছে—সময়মতো শট খেলুন!';
+}
+let lastShotRuns=0;
+function playShot(type){
+ if(!ballMoving||shotDone)return;
+ shotDone=true;if(glbReady)playGLB("Punch","batsman",false);let timing=Math.abs(ball.position.z-8.1);let quality=Math.max(.12,1-timing/4.2);
+ let direction=type==='PULL'?V((Math.random()>.5?1:-1)*.9,.35,1):type==='SWEEP'?V((Math.random()>.5?1:-1)*.75,.22,1):type==='COVER DRIVE'?V(-.8,.45,1):type==='STRAIGHT DRIVE'?V(.05,.55,1):V(.2,.18,1);
+ let power=(type==='DEFEND'?6:13+quality*14);
+ ballVel=direction.normalize().scale(power);ballVel.y+=type==='SWEEP'?1.5:quality*3;
+ bat.rotation.x=-.9;bat.rotation.z=type==='SWEEP'?-1.1:-.35;
+ batsmanRoot.rotation.y=direction.x*.35;batsmanRoot.rotation.x=type==='SWEEP'?.22:-.12;
+ let rig=batsmanRoot.metadata?.rig;if(rig){rig.arms[0].shoulder.rotation.x=type==='SWEEP'?1.25:-1.0;rig.arms[1].shoulder.rotation.x=type==='SWEEP'?.8:-.65;rig.chest.rotation.y=direction.x*.35;rig.legs[0].hip.rotation.x=-.22;rig.legs[1].hip.rotation.x=.18;}
+ setTimeout(()=>{bat.rotation.x=0;bat.rotation.z=0;batsmanRoot.rotation.y=0;batsmanRoot.rotation.x=0;if(rig){rig.arms.forEach(a=>{a.shoulder.rotation.x=0;a.elbow.rotation.x=0});rig.chest.rotation.y=0;rig.legs.forEach(l=>l.hip.rotation.x=0)}},850);
+ lastShotRuns=type==='DEFEND'?0:quality>.86?6:quality>.68?4:quality>.42?2:1;
+ say(type+"! "+(quality>.78?"দারুণ টাইমিং—বল বাউন্ডারির দিকে ছুটছে!":quality>.48?"ভালো সংযোগ—ব্যাটসম্যান রান নিতে পারেন।":"মিসটাইম—ফিল্ডাররা বলের দিকে এগোচ্ছেন।"));
+ el('hint').textContent=type+' · '+(quality>.78?'PERFECT TIMING':quality>.45?'GOOD SHOT':'LATE / EARLY');
+}
+function showDRS(){
+ const r=el('review');r.style.display='block';
+ if(!lastDecision){r.innerHTML="DRS REPLAY<br><small>সাম্প্রতিক কোনো আউটের সিদ্ধান্ত নেই।</small>";setTimeout(()=>r.style.display='none',2200);return;}
+ let overturn=lastDecision.kind==="catch" && Math.random()<.18;
+ if(overturn){wickets=Math.max(0,wickets-1);lastDecision.out=false;}
+ r.innerHTML="DRS · ULTRA EDGE / REPLAY<br><b>"+(overturn?"NOT OUT — সিদ্ধান্ত বদলেছে":"OUT — সিদ্ধান্ত বহাল")+"</b><br><small>সিমুলেটেড থার্ড আম্পায়ার রিভিউ</small>";
+ el('score').innerHTML=score+' / '+wickets+' <span style="font-size:12px">('+Math.floor(balls/6)+'.'+balls%6+' ov)</span>';
+ say(overturn?"রিপ্লেতে দেখা যাচ্ছে ব্যাটে স্পর্শের প্রমাণ নেই—নট আউট!":"রিপ্লে পরীক্ষা শেষে মাঠের সিদ্ধান্ত বহাল রাখা হয়েছে।");
+ setTimeout(()=>r.style.display='none',3500);
+}
+function showCareer(){
+ careerMatches=Math.max(careerMatches,1);
+ try{localStorage.setItem("stadiumCareer",JSON.stringify({runs:careerRuns,wickets:careerWickets,matches:careerMatches}));}catch(e){}
+ const r=el('review');r.style.display='block';r.innerHTML="CAREER PROFILE<br><b>"+careerRuns+" RUNS · "+careerWickets+" WICKETS</b><br><small>Matches tracked: "+careerMatches+" · এই ডিভাইসে সংরক্ষিত</small>";
+ setTimeout(()=>r.style.display='none',3500);
+}
+document.getElementById('bowl').onclick=bowl;el('drs').onclick=showDRS;el('career').onclick=showCareer;document.querySelectorAll('[data-shot]').forEach(b=>b.onclick=()=>playShot(b.dataset.shot));el('reset').onclick=()=>{score=0;wickets=0;balls=0;legalBalls=0;innings=1;target=null;matchOver=false;inningsRuns=[0,0];inningsWickets=[0,0];ballMoving=false;ball.position=V(0,.7,-16);el('score').innerHTML='0 / 0 <span style="font-size:12px">(0.0 ov)</span>';el('status').textContent='১ম ইনিংস · ব্যাটিং';el('hint').textContent='নতুন ম্যাচ শুরু হয়েছে';renderScore();};
+build();loadSkinnedPlayers();engine.runRenderLoop(()=>scene.render());window.addEventListener('resize',()=>engine.resize());
+})();
+</script>
+</body></html>
